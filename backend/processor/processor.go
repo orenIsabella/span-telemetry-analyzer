@@ -42,28 +42,30 @@ func (p *SpanProcessor) Process(ctx context.Context, rawSpans []models.RawSpan) 
 			return err
 		}
 
-		// 2) Minimal component + connection so later steps work
+		// 2) Minimal component + connection info for catalog and impact analysis
 		comp, compID := buildComponent(spanType, attrs)
 
-		piis := detectPIIs(spanType, attrs)
+		if compID != "" {
+			piis := detectPIIs(spanType, attrs)
 
-		// Merge with existing component PIIs (if any)
-		existingRec, err := database.Get(ctx, "components", compID)
-		if err == nil {
-			existingPIIs := anyToPIIs(existingRec["piis"])
-			piis = mergePIIs(existingPIIs, piis)
-		}
+			// Merge with existing component PIIs (if any)
+			existingRec, err := database.Get(ctx, "components", compID)
+			if err == nil {
+				existingPIIs := anyToPIIs(existingRec["piis"])
+				piis = mergePIIs(existingPIIs, piis)
+			}
 
-		if err := database.Upsert(ctx, "components", db.Record{
-			"id":             compID,
-			"app_item":       dest,
-			"component_type": string(comp.ComponentType),
-			"path":           comp.Path,
-			"topic":          comp.Topic,
-			"query":          comp.Query,
-			"piis":           piiTypesToStrings(piis),
-		}); err != nil {
-			return fmt.Errorf("upsert component: %w", err)
+			if err := database.Upsert(ctx, "components", db.Record{
+				"id":             compID,
+				"app_item":       dest,
+				"component_type": string(comp.ComponentType),
+				"path":           comp.Path,
+				"topic":          comp.Topic,
+				"query":          comp.Query,
+				"piis":           piiTypesToStrings(piis),
+			}); err != nil {
+				return fmt.Errorf("upsert component: %w", err)
+			}
 		}
 
 		// Connection
@@ -76,7 +78,7 @@ func (p *SpanProcessor) Process(ctx context.Context, rawSpans []models.RawSpan) 
 			_ = database.Upsert(ctx, "connection_components", db.Record{"id": linkID, "connection_id": connID, "component_id": compID})
 		}
 
-		// Metrics for business impact later
+		// Metrics for business impact
 		if err := incrementTotalSpans(ctx, database); err != nil {
 			return err
 		}
@@ -175,9 +177,11 @@ func incrementDestStats(ctx context.Context, database db.Database, dest string, 
 }
 
 var (
-	emailRe = regexp.MustCompile(`(?i)[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}`)
-	phoneRe = regexp.MustCompile(`\+?\d[\d\-\s]{7,}\d`)
-	ccRe    = regexp.MustCompile(`(?:\d[\s\-]?){13,19}`)
+	emailRe       = regexp.MustCompile(`(?i)[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}`)
+	phoneRe       = regexp.MustCompile(`\+?\d[\d\-\s]{7,}\d`)
+	ccRe          = regexp.MustCompile(`(?:\d[\s\-]?){13,19}`)
+	passwordKeyRe = regexp.MustCompile(`(?i)"password"\s*:`)
+	tokenKeyRe    = regexp.MustCompile(`(?i)"(token|access_token|refresh_token|auth_token|authorization|jwt)"\s*:`)
 )
 
 func detectPIIs(spanType string, attrs map[string]string) []models.PIIType {
@@ -204,9 +208,25 @@ func detectPIIs(spanType string, attrs map[string]string) []models.PIIType {
 		set[models.PIICreditCard] = struct{}{}
 	}
 
+	// Secrets / sensitive fields (key-based to avoid false positives)
+	if passwordKeyRe.FindStringIndex(all) != nil {
+		set[models.PIIPassword] = struct{}{}
+	}
+	if tokenKeyRe.FindStringIndex(all) != nil {
+		set[models.PIIAuthToken] = struct{}{}
+	}
+
 	// stable order for tests
+	order := []models.PIIType{
+		models.PIICreditCard,
+		models.PIIEmail,
+		models.PIIPhone,
+		models.PIIPassword,
+		models.PIIAuthToken,
+	}
+
 	out := make([]models.PIIType, 0, len(set))
-	for _, t := range []models.PIIType{models.PIICreditCard, models.PIIEmail, models.PIIPhone} {
+	for _, t := range order {
 		if _, ok := set[t]; ok {
 			out = append(out, t)
 		}
@@ -255,8 +275,17 @@ func mergePIIs(existing, incoming []models.PIIType) []models.PIIType {
 	for _, p := range incoming {
 		set[p] = struct{}{}
 	}
+
+	order := []models.PIIType{
+		models.PIICreditCard,
+		models.PIIEmail,
+		models.PIIPhone,
+		models.PIIPassword,
+		models.PIIAuthToken,
+	}
+
 	out := make([]models.PIIType, 0, len(set))
-	for _, t := range []models.PIIType{models.PIICreditCard, models.PIIEmail, models.PIIPhone} {
+	for _, t := range order {
 		if _, ok := set[t]; ok {
 			out = append(out, t)
 		}

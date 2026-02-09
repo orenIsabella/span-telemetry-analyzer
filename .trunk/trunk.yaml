@@ -1,0 +1,55 @@
+# This file controls the behavior of Trunk: https://docs.trunk.io/cli
+# To learn more about the format of this file, see https://docs.trunk.io/reference/trunk-yaml
+version: 0.1
+cli:
+  version: 1.25.0
+
+plugins:
+  sources:
+    - id: trunk
+      ref: v1.7.4
+      uri: https://github.com/trunk-io/plugins
+
+runtimes:
+  enabled:
+    - go@1.25.7
+    - node@22.16.0
+    - python@3.10.8
+
+lint:
+  enabled:
+    - checkov@3.2.500
+    - git-diff-check
+    - gofmt@1.20.4
+    - golangci-lint2@2.8.0
+    - markdownlint@0.47.0
+    - osv-scanner@2.3.2
+    - prettier@3.8.1
+    - trufflehog@3.93.1
+    - yamllint@1.38.0
+  ignore:
+    - linters:
+        - markdownlint
+        - prettier
+      paths:
+        - ASSIGNMENT.md
+        - README.md
+
+    - linters:
+        - golangci-lint2
+        - gofmt
+      paths:
+        - db/**
+
+    - linters:
+        - trufflehog
+        - osv-scanner
+      paths:
+        - data/**
+
+actions:
+  enabled:
+    - trunk-announce
+    - trunk-check-pre-push
+    - trunk-fmt-pre-commit
+    - trunk-upgrade-available
